@@ -11,6 +11,14 @@ A 3D digital twin of the GGS inlet separator (V-101) and crude-oil transfer pump
 - 15 simulated runs: normal operation, and gas leak, pressure drop, overpressure and pump fault at subtle, moderate and severe levels.
 - The scores from both models (Isolation Forest v1 and LSTM autoencoder v1) and the resulting alert level, with a timeline you can scrub.
 
+## Rover navigation simulation
+
+**Open it:** https://oshan-paul.github.io/ggs-digital-twin/rover/
+
+A top-down simulation of the rover navigation design. The plant floor is split into squares, each scored from the gas readings; squares with H₂S ≥ 10 ppm or methane ≥ 20 % LEL are no-go. The rover patrols four checkpoints and plans the cheapest safe route with A*, re-checking it every step. It stops when both AI models agree on a fault, and waits for operator approval before re-entering a square that was no-go. You can start H₂S and methane leaks, change leak size and wind, and act as the operator.
+
+In this page the alarm is a simple stand-in that copies how the twin behaves (the Isolation Forest reacts at once, the LSTM about 60 s later); it does not run the trained models. It is a simulation of the design on simulated gas data, not a test of a physical rover.
+
 ## Where the numbers come from
 
 The sensor values are the team's synthetic telemetry (generator v2, 10-second readings). The model scores on this page were recorded by streaming each run through the team's FastAPI service. The equipment geometry and tag numbers are illustrative, not to scale.

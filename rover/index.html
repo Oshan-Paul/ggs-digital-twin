@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rover Navigation Simulation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: quiet and minimal, a clean lab instrument
+   IDEA: a printed site plan with a pencil-thin route on it
+   PICTURE: the map, large, on white, with only gas zones in colour
+   COLOUR and TYPE: white, greys and ink; muted amber for caution, muted red for no-go; Inter only
+   LAYOUT: short title, map with a slim control column, rules underneath */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111214);--ink:light-dark(#17181a,#ececec);--mute:light-dark(#7a7d82,#8d9196);--line:light-dark(#e7e8ea,#2a2c30);--soft:light-dark(#f6f6f7,#1a1b1e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-weight:600;line-height:1.1;margin:0;text-wrap:balance}
+.wrap{max-width:1160px;margin:auto;padding:0 max(4vw,16px)}
+.fig{position:relative}.fig>canvas{position:absolute;inset:0;width:100%;height:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{padding-top:clamp(28px,5vw,56px);padding-bottom:20px}
+.top h1{font-size:clamp(26px,3.4vw,36px);letter-spacing:-.01em}
+.top p{margin:8px 0 0;color:var(--mute);max-width:64ch}
+</style>
+<header class="wrap top">
+  <a href="../" style="display:inline-block;font-size:13px;color:var(--mute);text-decoration:none;margin-bottom:14px">← Back to the digital twin</a>
+  <h1>Rover navigation simulation</h1>
+  <p>The digital twin tells the rover where the gas is and when to stop. The rover takes the safest route, stops when both AI models agree on a fault, and waits for the operator before re-entering a cleared area.</p>
+  <p style="font-size:13px">Design simulation on simulated gas data. No physical rover was built or tested.</p>
+</header>
+
+<style>
+.sim{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:32px;align-items:start;padding-bottom:28px}
+.fig.map{aspect-ratio:36/22;width:100%;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.legend{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:12px;font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:0}
+.panel{display:flex;flex-direction:column}
+.blk{padding:16px 0;border-top:1px solid var(--line)}
+.blk:first-child{border-top:0;padding-top:0}
+.blk h2{font-size:12px;font-weight:500;color:var(--mute);margin-bottom:10px}
+.lvl{display:flex;align-items:center;gap:10px;font-size:22px;font-weight:600}
+.dot{width:12px;height:12px;border-radius:50%;flex:none}
+.mean{font-size:13px;color:var(--mute);margin-top:2px}
+.status{margin-top:10px;min-height:3.2em}
+.kv{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:13.5px;color:var(--mute)}
+.kv b{color:var(--ink);font-weight:500;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button,select{font:500 14px Inter,sans-serif;min-height:42px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 10px;cursor:pointer}
+button:hover:not(:disabled){background:var(--soft)}
+button:focus-visible,select:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+button.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.pri:hover:not(:disabled){opacity:.85;background:var(--ink)}
+button:disabled{opacity:.35;cursor:not-allowed}
+.wide{grid-column:1/-1}
+label{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:4px}
+.log{font-size:13px;max-height:150px;overflow-y:auto;margin:0;padding:0;list-style:none;color:var(--mute)}
+.log li{padding:3px 0}
+.log li:first-child{color:var(--ink)}
+.log span{font-variant-numeric:tabular-nums;margin-right:8px}
+@media(max-width:860px){.sim{grid-template-columns:minmax(0,1fr)}}
+</style>
+<main class="wrap sim">
+  <section>
+    <div class="fig map"><canvas id="cv" aria-label="Top-down map of the gas station with gas zones, the rover and its planned route"></canvas></div>
+    <div class="legend">
+      <span><i style="background:#f2d79b"></i>Caution</span>
+      <span><i style="background:#e07a72"></i>No-go</span>
+      <span><i style="background:repeating-linear-gradient(45deg,#c9cbcf 0 2px,#f3f3f4 2px 4px)"></i>Needs operator OK</span>
+      <span><i style="background:#dcdde0"></i>Equipment</span>
+      <span><i style="background:#17181a;border-radius:50%"></i>Rover</span>
+      <span>▲ Gas detector</span>
+      <span>Ⓐ Checkpoint</span>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <div class="blk">
+      <h2>Twin alarm</h2>
+      <div class="lvl"><span class="dot" id="dot"></span><span id="badge">Normal</span></div>
+      <div class="mean" id="bmean">Neither AI model is alarming</div>
+      <div class="status" id="status">Patrolling.</div>
+      <div class="kv">
+        <span>Time</span><b id="clock">00:00</b>
+        <span>H₂S at rover</span><b id="rh">0.1 ppm</b>
+        <span>Methane at rover</span><b id="rm">1.5 % LEL</b>
+        <span>H₂S detector</span><b id="dh">0.1 ppm</b>
+        <span>Methane detector</span><b id="dm">1.5 % LEL</b>
+        <span>Checkpoints reached</span><b id="cp">0</b>
+      </div>
+    </div>
+
+    <div class="blk">
+      <h2>Gas leaks</h2>
+      <div class="btns">
+        <button id="bh">H₂S leak at tank</button>
+        <button id="bm">Methane leak at pump</button>
+        <button class="wide" id="bstop">Stop leaks</button>
+        <label>Size<select id="sev"><option value=".35">Subtle</option><option value=".65" selected>Moderate</option><option value="1">Severe</option></select></label>
+        <label>Wind<select id="wind"><option value="0,0">Calm</option><option value="1,0" selected>East</option><option value="0,1">South</option><option value="-1,0">West</option></select></label>
+      </div>
+    </div>
+
+    <div class="blk">
+      <h2>Operator</h2>
+      <div class="btns">
+        <button class="pri wide" id="back" disabled>Allow rover to continue</button>
+        <button class="pri wide" id="bapp" disabled>Approve re-entry</button>
+        <button id="bpause">Pause</button>
+        <button id="breset">Reset</button>
+        <label class="wide">Speed<select id="spd"><option value="1">1× · one step is 10 s</option><option value="2" selected>2×</option><option value="4">4×</option></select></label>
+      </div>
+    </div>
+
+    <div class="blk">
+      <h2>Log</h2>
+      <ul class="log" id="log"></ul>
+    </div>
+  </aside>
+</main>
+
+<style>
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:32px;padding-top:28px;padding-bottom:56px;border-top:1px solid var(--line)}
+.rules h2{font-size:18px;margin-bottom:10px}
+.rules ol,.rules ul{margin:0;padding-left:1.2em}
+.rules li{margin-bottom:5px}
+.formula{background:var(--soft);border-radius:8px;padding:10px 14px;margin:0 0 12px;overflow-x:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.small{font-size:13px;color:var(--mute)}
+</style>
+<section class="wrap rules">
+  <div>
+    <h2>The rover's rules</h2>
+    <ol>
+      <li>The floor is split into squares, like a chessboard.</li>
+      <li>Each square gets a danger score from the twin's gas readings and the rover's own gas sensor.</li>
+      <li>H₂S of 10 ppm or more, or methane of 20 % LEL or more, makes a square no-go.</li>
+      <li>The rover takes the cheapest safe route (A* search) and re-checks it every step.</li>
+      <li>If it ends up inside a no-go square, it takes the quickest way out.</li>
+      <li>When both AI models agree on a fault, it stops until the operator says go.</li>
+      <li>A square that was no-go stays closed until the operator approves re-entry.</li>
+    </ol>
+  </div>
+  <div>
+    <h2>How a square is scored</h2>
+    <div class="formula">cost = step × [ 1 + 4·(H₂S ÷ 10)² + 3·w ]</div>
+    <ul>
+      <li>H₂S is in ppm: a little adds a little, a lot adds a lot.</li>
+      <li>w rises from 0 to 1 as methane goes from 10 % to 20 % LEL.</li>
+      <li>No-go squares are never entered.</li>
+    </ul>
+    <p class="small">The alarm here is a simple stand-in for the twin: the fast model (Isolation Forest) reacts as soon as a detector reads high, and the LSTM joins about 60 s later, giving "Both". In the real twin these come from the trained models. The 10 ppm and 20 % LEL limits are our assumptions.</p>
+  </div>
+</section>
+
+<script>
+{
+const COLS=36,ROWS=22,N=COLS*ROWS;
+const EQ=[{n:'Separator tank',x:12,y:5,w:10,h:4},{n:'Pump',x:24,y:13,w:3,h:3},{n:'Control room',x:1,y:1,w:6,h:4},{n:'Storage tank',x:30,y:2,w:4,h:4},{n:'Pipe rack',x:8,y:13,w:9,h:1}];
+const DET=[{g:'h',x:15,y:10},{g:'m',x:22,y:12}];
+const CP=[{l:'A',x:3,y:18},{l:'B',x:31,y:18},{l:'C',x:27,y:8},{l:'D',x:8,y:9}];
+const SRC=[{g:'h',x:17,y:9,on:false,lvl:0,peak:30,name:'H₂S leak at the separator tank'},{g:'m',x:25,y:12,on:false,lvl:0,peak:45,name:'Methane leak at the pump'}];
+const LAM=4,MU=3;
+const blocked=new Uint8Array(N);
+EQ.forEach(e=>{for(let y=e.y;y<e.y+e.h;y++)for(let x=e.x;x<e.x+e.w;x++)blocked[y*COLS+x]=1});
+const H=new Float32Array(N),M=new Float32Array(N),seen=new Uint8Array(N);
+let t,rov,ifOn,lstm,abn,nrm,level,ack,paused,status,cps,timer;
+const $=id=>document.getElementById(id);
+const idx=(x,y)=>y*COLS+x;
+const nogo=i=>H[i]>=10||M[i]>=20;
+const caution=i=>H[i]>=5||M[i]>=10;
+const needApp=i=>seen[i]&&!nogo(i);
+
+function reset(){
+  t=0;ifOn=false;lstm=false;abn=0;nrm=0;level='Normal';ack=false;paused=false;cps=0;
+  SRC.forEach(s=>{s.on=false;s.lvl=0});seen.fill(0);
+  rov={x:CP[0].x,y:CP[0].y,goal:1,path:[],trail:[]};
+  $('log').innerHTML='';$('bpause').textContent='Pause';status='';
+  field();setStatus('Patrolling between checkpoints. Start a gas leak to see the rover react.');
+  ui();draw();
+}
+function field(){
+  const [wx,wy]=$('wind').value.split(',').map(Number);
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    let h=0.1,m=1.5;
+    for(const s of SRC){if(s.lvl<0.01)continue;
+      const sg=1.5+2.5*s.lvl,cx=s.x+wx*2*s.lvl,cy=s.y+wy*2*s.lvl,d2=(x-cx)**2+(y-cy)**2;
+      const c=s.peak*s.lvl*Math.exp(-d2/(2*sg*sg));
+      if(s.g==='h')h+=c;else m+=c;}
+    const i=idx(x,y);H[i]=h;M[i]=m;
+  }
+  for(let i=0;i<N;i++)if(!blocked[i]&&nogo(i))seen[i]=1;
+}
+function alarm(){
+  const dh=H[idx(DET[0].x,DET[0].y)],dm=M[idx(DET[1].x,DET[1].y)];
+  ifOn=dh>1||dm>5;
+  if(ifOn){abn++;nrm=0}else{nrm++;abn=0}
+  lstm=lstm?nrm<6:abn>=6;
+  const prev=level;
+  level=ifOn&&lstm?'Both':ifOn?'Alert':lstm?'Watch':'Normal';
+  if(level!=='Both')ack=false;
+  if(prev!==level)log('Twin alarm level changed to '+level+'.');
+}
+function stepCost(i,d,escape){
+  if(nogo(i))return escape?d*60:Infinity;
+  if(needApp(i))return escape?d*30:Infinity;
+  const w=Math.min(1,Math.max(0,(M[i]-10)/10));
+  return d*(1+LAM*(H[i]/10)**2+MU*w);
+}
+function astar(sx,sy,gx,gy,escape){
+  const g=new Float64Array(N).fill(Infinity),f=new Float64Array(N).fill(Infinity),from=new Int32Array(N).fill(-1),closed=new Uint8Array(N);
+  const hs=(x,y)=>{const dx=Math.abs(x-gx),dy=Math.abs(y-gy);return Math.max(dx,dy)+0.414*Math.min(dx,dy)};
+  const s=idx(sx,sy),goal=idx(gx,gy);g[s]=0;f[s]=hs(sx,sy);const open=[s];
+  while(open.length){
+    let bi=0;for(let k=1;k<open.length;k++)if(f[open[k]]<f[open[bi]])bi=k;
+    const c=open[bi];open.splice(bi,1);
+    if(c===goal){const p=[];let k=c;while(k!==s){p.push(k);k=from[k]}return p.reverse()}
+    if(closed[c])continue;closed[c]=1;
+    const cx=c%COLS,cy=(c/COLS)|0;
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+      if(!dx&&!dy)continue;const nx=cx+dx,ny=cy+dy;
+      if(nx<0||ny<0||nx>=COLS||ny>=ROWS)continue;const n=idx(nx,ny);
+      if(blocked[n]||closed[n])continue;
+      if(dx&&dy&&(blocked[idx(cx+dx,cy)]||blocked[idx(cx,cy+dy)]))continue;
+      const c2=stepCost(n,dx&&dy?1.414:1,escape);if(!isFinite(c2))continue;
+      const ng=g[c]+c2;if(ng<g[n]){g[n]=ng;from[n]=c;f[n]=ng+hs(nx,ny);open.push(n)}
+    }
+  }
+  return null;
+}
+function tick(){
+  t++;
+  for(const s of SRC){const tgt=s.on?+$('sev').value:0;s.lvl+=Math.sign(tgt-s.lvl)*Math.min(0.05,Math.abs(tgt-s.lvl))}
+  field();alarm();
+  const cur=idx(rov.x,rov.y),inDanger=nogo(cur);
+  if(level==='Both'&&!ack&&!inDanger){
+    rov.path=[];setStatus('Holding: both AI models agree there is a fault. Waiting for the operator.');
+  }else{
+    let gl=CP[rov.goal];
+    if(nogo(idx(gl.x,gl.y))){setStatus('Checkpoint '+gl.l+' is inside a gas area: skipping it for now.');rov.goal=(rov.goal+1)%CP.length;gl=CP[rov.goal]}
+    let p=astar(rov.x,rov.y,gl.x,gl.y,inDanger);
+    if(!p){rov.path=[];setStatus(needCount()?'No safe route right now. Waiting for gas to clear or for operator approval.':'No safe route right now. Waiting for the gas to clear.')}
+    else{
+      rov.path=p;const n=p[0];rov.trail.push(cur);if(rov.trail.length>60)rov.trail.shift();
+      rov.x=n%COLS;rov.y=(n/COLS)|0;p.shift();
+      if(inDanger)setStatus('Inside a no-go area: taking the quickest way out.');
+      else if(level==='Both')setStatus('Operator allowed it: moving on, still avoiding all gas zones.');
+      else setStatus(level==='Normal'&&!SRC.some(s=>s.lvl>0.01)?'Patrolling: heading to checkpoint '+gl.l+'.':'Gas detected: routing around the danger to checkpoint '+gl.l+'.');
+      if(rov.x===gl.x&&rov.y===gl.y){cps++;log('Reached checkpoint '+gl.l+'.');rov.goal=(rov.goal+1)%CP.length}
+    }
+  }
+  ui();draw();
+}
+function needCount(){let c=0;for(let i=0;i<N;i++)if(!blocked[i]&&needApp(i))c++;return c}
+function setStatus(s){if(s!==status){status=s;log(s)}$('status').textContent=s}
+function log(s){const li=document.createElement('li');const sp=document.createElement('span');sp.textContent=clk();li.append(sp,document.createTextNode(s));$('log').prepend(li);while($('log').children.length>40)$('log').lastChild.remove()}
+function clk(){const s=t*10;return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
+const LV={Normal:['#6aa57a','Neither AI model is alarming'],Watch:['#6f8fc7','Only the LSTM model is alarming'],Alert:['#d6a23c','Only the Isolation Forest is alarming'],Both:['#d0554c','Both AI models agree: fault']};
+function ui(){
+  $('badge').textContent=level;$('dot').style.background=LV[level][0];$('bmean').textContent=LV[level][1];
+  $('clock').textContent=clk();const c=idx(rov.x,rov.y);
+  $('rh').textContent=H[c].toFixed(1)+' ppm';$('rm').textContent=M[c].toFixed(1)+' % LEL';
+  $('dh').textContent=H[idx(DET[0].x,DET[0].y)].toFixed(1)+' ppm';$('dm').textContent=M[idx(DET[1].x,DET[1].y)].toFixed(1)+' % LEL';
+  $('cp').textContent=cps;
+  $('back').disabled=!(level==='Both'&&!ack);
+  const nc=needCount();$('bapp').disabled=!nc;$('bapp').textContent=nc?'Approve re-entry · '+nc+' squares':'Approve re-entry';
+  $('bh').textContent=SRC[0].on?'H₂S leaking…':'H₂S leak at tank';$('bh').disabled=SRC[0].on;
+  $('bm').textContent=SRC[1].on?'Methane leaking…':'Methane leak at pump';$('bm').disabled=SRC[1].on;
+}
+const cv=$('cv'),ctx=cv.getContext('2d');
+function draw(){
+  const W=cv.clientWidth,Hh=cv.clientHeight,dpr=window.devicePixelRatio||1;
+  if(!W)return;cv.width=W*dpr;cv.height=Hh*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  const cs=Math.min(W/COLS,Hh/ROWS),ox=(W-cs*COLS)/2,oy=(Hh-cs*ROWS)/2;
+  const X=x=>ox+x*cs,Y=y=>oy+y*cs;
+  ctx.fillStyle='#fbfbfb';ctx.fillRect(0,0,W,Hh);
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    const i=idx(x,y);let col=null;
+    if(nogo(i))col='#e07a72';
+    else if(needApp(i))col='hatch';
+    else if(caution(i))col='#f2d79b';
+    else{const a=Math.min(1,Math.max((H[i]-0.1)/5,(M[i]-1.5)/9));if(a>0.05)col=`rgba(242,215,155,${0.15+0.55*a})`}
+    if(col==='hatch'){ctx.fillStyle='#f1f1f2';ctx.fillRect(X(x),Y(y),cs,cs);ctx.strokeStyle='#c9cbcf';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(X(x),Y(y+1));ctx.lineTo(X(x+1),Y(y));ctx.stroke()}
+    else if(col){ctx.fillStyle=col;ctx.fillRect(X(x),Y(y),cs+.5,cs+.5)}
+  }
+  ctx.fillStyle='rgba(23,24,26,.10)';
+  for(let y=1;y<ROWS;y++)for(let x=1;x<COLS;x++){ctx.fillRect(X(x)-.6,Y(y)-.6,1.2,1.2)}
+  const fs=Math.max(9,Math.min(13,cs*0.55));
+  for(const e of EQ){
+    ctx.fillStyle='#dcdde0';rr(X(e.x)+1,Y(e.y)+1,e.w*cs-2,e.h*cs-2,Math.min(6,cs*0.35));ctx.fill();
+    ctx.fillStyle='#5b5e63';ctx.font=`500 ${fs}px Inter,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
+    const lb=ctx.measureText(e.n).width>e.w*cs-6?e.n.split(' ')[0]:e.n;
+    if(ctx.measureText(lb).width<e.w*cs-4)ctx.fillText(lb,X(e.x+e.w/2),Y(e.y+e.h/2));
+  }
+  for(const s of SRC)if(s.lvl>0.01){ctx.strokeStyle='#b8453d';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(X(s.x+.5),Y(s.y+.5),cs*(0.45+0.3*Math.sin(t)),0,7);ctx.stroke()}
+  for(const d of DET){ctx.fillStyle='#17181a';ctx.beginPath();ctx.moveTo(X(d.x+.5),Y(d.y+.2));ctx.lineTo(X(d.x+.85),Y(d.y+.8));ctx.lineTo(X(d.x+.15),Y(d.y+.8));ctx.closePath();ctx.fill()}
+  ctx.fillStyle='rgba(23,24,26,.18)';for(const k of rov.trail){ctx.beginPath();ctx.arc(X(k%COLS+.5),Y(((k/COLS)|0)+.5),Math.max(1,cs*0.08),0,7);ctx.fill()}
+  if(rov.path.length){ctx.strokeStyle='#17181a';ctx.lineWidth=Math.max(1.5,cs*0.09);ctx.lineJoin='round';ctx.setLineDash([cs*0.35,cs*0.25]);ctx.beginPath();ctx.moveTo(X(rov.x+.5),Y(rov.y+.5));
+    for(const k of rov.path)ctx.lineTo(X(k%COLS+.5),Y(((k/COLS)|0)+.5));ctx.stroke();ctx.setLineDash([])}
+  CP.forEach((c,i)=>{const act=i===rov.goal,cx=X(c.x+.5),cy=Y(c.y+.5),r=cs*0.55;
+    ctx.fillStyle='#fbfbfb';ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.fill();
+    ctx.strokeStyle=act?'#17181a':'#a3a6ab';ctx.lineWidth=act?2:1.2;ctx.stroke();
+    ctx.fillStyle=act?'#17181a':'#8a8d92';ctx.font=`600 ${Math.max(8,cs*0.55)}px Inter,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(c.l,cx,cy+.5)});
+  const rx=X(rov.x+.5),ry=Y(rov.y+.5);
+  if(level==='Both'&&!ack){ctx.strokeStyle='#d0554c';ctx.lineWidth=2;ctx.beginPath();ctx.arc(rx,ry,cs*0.85,0,7);ctx.stroke()}
+  ctx.fillStyle='#17181a';ctx.beginPath();ctx.arc(rx,ry,cs*0.42,0,7);ctx.fill();
+  ctx.fillStyle='#fbfbfb';ctx.beginPath();ctx.arc(rx,ry,cs*0.13,0,7);ctx.fill();
+}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+function run(){clearInterval(timer);timer=setInterval(()=>{if(!paused)tick()},600/+$('spd').value)}
+$('bh').onclick=()=>{SRC[0].on=true;log(SRC[0].name+' started.');ui()};
+$('bm').onclick=()=>{SRC[1].on=true;log(SRC[1].name+' started.');ui()};
+$('bstop').onclick=()=>{SRC.forEach(s=>s.on=false);log('Leaks stopped. Gas will fade over a few minutes.');ui()};
+$('back').onclick=()=>{ack=true;log('Operator allowed the rover to continue.');ui()};
+$('bapp').onclick=()=>{for(let i=0;i<N;i++)if(needApp(i))seen[i]=0;log('Operator approved going back into the cleared area.');ui();draw()};
+$('bpause').onclick=()=>{paused=!paused;$('bpause').textContent=paused?'Resume':'Pause'};
+$('breset').onclick=reset;
+$('spd').onchange=run;$('wind').onchange=()=>{field();draw()};
+const ro=new ResizeObserver(draw);ro.observe(cv);
+reset();run();
+}
+</script>
+</body>
+</html>

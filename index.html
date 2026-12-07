@@ -41,6 +41,8 @@ button,select{font:inherit;color:inherit}
 .views{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:18px;font-size:12.5px}
 .views button{background:none;border:0;padding:2px 0;cursor:pointer;color:var(--fg3);border-bottom:1px solid transparent}
 .views button:hover{color:var(--fg2)}
+.views a{color:var(--fg3);text-decoration:none;padding:2px 0;border-bottom:1px solid transparent}
+.views a:hover{color:var(--fg2);border-bottom-color:var(--fg3)}
 .views button[aria-pressed="true"]{color:var(--fg);border-bottom-color:var(--sage)}
 
 /* ---------- top-right: choices ---------- */
@@ -171,6 +173,7 @@ button,select{font:inherit;color:inherit}
     <button data-v="vessel" aria-pressed="false">Separator</button>
     <button data-v="pump" aria-pressed="false">Pump</button>
     <button data-v="gas" aria-pressed="false">Gas detectors</button>
+    <a href="rover/">Rover simulation →</a>
   </nav>
 </div>
 
